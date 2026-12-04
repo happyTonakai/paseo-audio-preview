@@ -36,9 +36,13 @@ export const AudioInfoSchema = z.object({
   channels: z.number().int().positive().nullable(),
   codec: z.string().nullable(),
   bitRate: z.number().nonnegative().nullable(),
+  /** ffprobe's `format_name`; may list several containers, e.g. `matroska,webm`. */
   format: z.string().nullable(),
   /** MIME type the host player must be handed with the bytes. */
   playbackMimeType: z.string().min(1),
+  /** Size of the file on disk, even when playback uses a transcoded preview. */
+  sourceByteLength: z.number().int().nonnegative(),
+  /** Size of the bytes the player will actually receive: the file, or the preview. */
   byteLength: z.number().int().nonnegative(),
   /** True when the bytes are an ffmpeg-produced preview rather than the file itself. */
   transcoded: z.boolean(),

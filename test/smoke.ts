@@ -46,6 +46,10 @@ check("peaks start audible", peaks[10] > 100, `${peaks[10]}`);
 
 const webWav = await planPlayback({ path: wav, modifiedAt, platform: "web" });
 check("wav plays directly on web", webWav.info.transcoded === false);
+// The file's own size, not the number of bytes the player receives: they differ after transcoding.
+const wavBytes = (await stat(wav)).size;
+check("source size is the file", webWav.info.sourceByteLength === wavBytes, String(webWav.info.sourceByteLength));
+check("source size matches web bytes", webWav.info.byteLength === wavBytes);
 check("wav mime", webWav.info.playbackMimeType === "audio/wav", webWav.info.playbackMimeType);
 
 // The panel's only lever on stopping: it must ride along with every plan, clamped to something sane.
@@ -75,6 +79,11 @@ check("preview mime", iosOgg.info.playbackMimeType === "audio/mp4", iosOgg.info.
 check("preview kind", iosOgg.info.transcodeReason === "unsupported", String(iosOgg.info.transcodeReason));
 check("preview replaced path", iosOgg.sourcePath !== ogg, path.basename(iosOgg.sourcePath));
 check("preview has bytes", iosOgg.info.byteLength > 1000, String(iosOgg.info.byteLength));
+check(
+  "source size survives transcoding",
+  iosOgg.info.sourceByteLength === (await stat(ogg)).size,
+  String(iosOgg.info.sourceByteLength),
+);
 
 const androidOgg = await planPlayback({ path: ogg, modifiedAt, platform: "android" });
 check("ogg plays directly on android", androidOgg.info.transcoded === false);

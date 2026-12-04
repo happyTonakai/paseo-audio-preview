@@ -11,6 +11,10 @@ Rendered by: one file panel and three RPCs. No host changes.
 - **Panel for** `wav mp3 m4a aac flac ogg opus oga caf aiff aif weba`.
 - **Waveform** computed by `ffmpeg` on the daemon host: decode to mono 8 kHz PCM, keep the peak of
   each slice, send one byte per bucket over RPC. A two hour file costs 600 bytes on the wire.
+- **Facts** from `ffprobe`: container, codec, sample rate, channels, bitrate, file size, length.
+  `Size` is the file on disk, which is not the same as `byteLength` — that one is what the player
+  receives, so it shrinks when the daemon transcodes. Missing fields are omitted, not shown as dashes:
+  an audio stream does not have to declare them.
 - **Format rescue.** The daemon decides per platform whether the bytes go to the player as they are,
   or as an ffmpeg-made AAC preview. `.ogg` plays directly on Android and web; on iOS it becomes
   `m4a`, because AVPlayer will not open Ogg. Files above 32 MB are always previewed, so a long

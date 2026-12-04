@@ -99,6 +99,7 @@ async function buildPlan(request: PlanRequest): Promise<PlaybackPlan> {
     codec: probe.codec,
     bitRate: probe.bitRate,
     format: probe.format,
+    sourceByteLength: info.size,
   };
 
   if (transcodeReason === null) {

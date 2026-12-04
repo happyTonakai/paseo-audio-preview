@@ -15,24 +15,118 @@ const PEAK_BUCKETS = 600;
 type Theme = PluginFilePanelProps["theme"];
 type Layout = PluginFilePanelProps["layout"];
 
+/** `m:ss.s`, gaining an hour field only when there is one. */
 function formatClock(milliseconds: number): string {
   const total = Math.max(0, Math.round(milliseconds / 100) / 10);
-  const minutes = Math.floor(total / 60);
-  const seconds = total - minutes * 60;
-  return `${minutes}:${seconds < 10 ? "0" : ""}${seconds.toFixed(1)}`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total - hours * 3600) / 60);
+  const seconds = total - hours * 3600 - minutes * 60;
+  const ss = `${seconds < 10 ? "0" : ""}${seconds.toFixed(1)}`;
+  if (hours === 0) return `${minutes}:${ss}`;
+  return `${hours}:${minutes < 10 ? "0" : ""}${minutes}:${ss}`;
 }
 
-function describeTrack(info: AudioInfo): string {
-  const parts: string[] = [];
-  if (info.codec) parts.push(info.codec.toUpperCase());
-  if (info.sampleRate) {
-    const kilohertz = info.sampleRate / 1000;
-    parts.push(`${Number.isInteger(kilohertz) ? kilohertz : kilohertz.toFixed(1)} kHz`);
+const SIZE_UNITS = ["KB", "MB", "GB", "TB"];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
   }
-  if (info.channels) parts.push(info.channels === 1 ? "mono" : `${info.channels} ch`);
-  if (info.bitRate) parts.push(`${Math.round(info.bitRate / 1000)} kbps`);
-  if (info.transcoded) parts.push("preview");
-  return parts.join(" · ");
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${SIZE_UNITS[unit]}`;
+}
+
+function formatSampleRate(hertz: number): string {
+  const kilohertz = hertz / 1000;
+  return `${Number.isInteger(kilohertz) ? kilohertz : kilohertz.toFixed(1)} kHz`;
+}
+
+function formatChannels(channels: number): string {
+  if (channels === 1) return "Mono";
+  if (channels === 2) return "Stereo";
+  return `${channels} ch`;
+}
+
+/** Why the player is not getting the file itself, in the user's terms. */
+function transcodeNote(info: AudioInfo): string | null {
+  if (!info.transcoded) return null;
+  const codec = info.playbackMimeType.endsWith("mp4") ? "AAC in MP4" : "a preview";
+  switch (info.transcodeReason) {
+    case "unsupported":
+      return `Playing ${codec}: this ${info.format?.split(",")[0]?.toUpperCase() ?? "format"} does not play on this device.`;
+    case "too_large":
+      return `Playing ${codec}: the file is too large to hand to the player whole.`;
+    case "multi_stream":
+      return `Playing ${codec}: the file carries more than one audio stream.`;
+    default:
+      return null;
+  }
+}
+
+interface Fact {
+  label: string;
+  value: string;
+}
+
+/**
+ * Everything ffprobe told us, in the order a person checks it. Values the probe could not read are
+ * left out rather than shown as a dash: an audio stream is not required to declare them.
+ */
+function facts(info: AudioInfo): Fact[] {
+  const format = info.format?.split(",")[0]?.toUpperCase();
+  const list: Fact[] = [];
+  if (format) list.push({ label: "Format", value: format });
+  if (info.codec) list.push({ label: "Codec", value: info.codec.toUpperCase() });
+  if (info.sampleRate) list.push({ label: "Rate", value: formatSampleRate(info.sampleRate) });
+  if (info.channels) list.push({ label: "Channels", value: formatChannels(info.channels) });
+  if (info.bitRate) list.push({ label: "Bitrate", value: `${Math.round(info.bitRate / 1000)} kbps` });
+  list.push({ label: "Size", value: formatBytes(info.sourceByteLength) });
+  list.push({ label: "Length", value: formatClock(info.durationMs) });
+  return list;
+}
+
+/** Label over value, wrapping into as many columns as the panel allows. */
+function Facts({ info, theme }: { info: AudioInfo; theme: Theme }) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        columnGap: 20,
+        rowGap: 10,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+      }}
+    >
+      {facts(info).map((fact) => (
+        <View key={fact.label} style={{ minWidth: 64 }}>
+          <Text
+            style={{
+              color: theme.colors.foregroundMuted,
+              fontSize: 10,
+              letterSpacing: 0.6,
+              textTransform: "uppercase",
+            }}
+          >
+            {fact.label}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foreground,
+              fontSize: 12,
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {fact.value}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 function statusHint(status: PlaybackStatus, chunked: boolean): string {
@@ -198,17 +292,29 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
 
   return (
     <View ref={rootRef} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-      <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 2 }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
         <Text
           numberOfLines={1}
           style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}
         >
           {file.name}
         </Text>
-        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          {info ? describeTrack(info) : ""}
-        </Text>
       </View>
+
+      {info ? <Facts info={info} theme={theme} /> : null}
+
+      {info && transcodeNote(info) ? (
+        <Text
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: 11,
+            paddingHorizontal: 16,
+            paddingTop: 10,
+          }}
+        >
+          {transcodeNote(info)}
+        </Text>
+      ) : null}
 
       {failure ? (
         <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 16 }}>
