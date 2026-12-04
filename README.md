@@ -55,12 +55,12 @@ To retune without restarting the daemon, write `$PASEO_HOME/audio-preview.json`:
 Default 5000, clamped to 1000–300000, read on every `audio.info`, so the next panel open picks it up.
 `PASEO_AUDIO_SEGMENT_MS` in the daemon's environment overrides the file.
 
-All of this disappears if the host exposes cancellation, and it is closer than it looks: the app's
-audio queue already has `stop()` and `clearQueue()`, and every queued clip has its own
-`AbortController` (`packages/app/src/audio/playback.ts`). What is missing is the SDK surface —
-plugins get `Pick<AudioEngine, "play">`, so no handle and no signal reach them. See
-`host-patch/`; it is deliberately not applied, because a plugin that needs a patched host is not a
-plugin.
+All of this disappears if the host exposes cancellation, and it is closer than it looks. The app's
+audio queue already has `stop()` and `clearQueue()`, and every queued clip carries its own
+`AbortController` (`packages/app/src/audio/playback.ts`; `AudioEngine` declares both methods). What is
+missing is only the SDK surface: plugins are handed `Pick<AudioEngine, "play">`
+(`packages/app/src/plugins/client-runtime.ts`), so no handle and no signal reach them. Exposing
+`stop` there would reduce this panel's sequencing to a few lines.
 
 ## Requirements
 
@@ -115,7 +115,6 @@ client/keyboard.ts         space to play/stop, a DOM listener because there is n
 client/host-audio.ts       module-scope binding of the context's playAudio
 client/waveform.tsx        bars + tap-to-seek
 test/smoke.ts              drives the real ffmpeg binaries end to end
-host-patch/                NOT applied: the host SDK player this plugin would rather use
 ```
 
 ## Verify
@@ -137,3 +136,8 @@ both overrides. It points `PASEO_HOME` at a temp directory so it never reads you
 Images and video. The daemon half is the generic part (probe, envelope, transcode, clip); the panel
 and a `useMediaPlayer` with video surfaces would be the extension. Audio first, because the host
 player is audio-only anyway.
+
+## License
+
+MIT. `paseo-audio-preview` is a plugin: it depends on the Paseo plugin SDK and host APIs, which stay
+under their own license. No Paseo source lives in this repository.

@@ -14,5 +14,5 @@
     "resolveJsonModule": true
   },
   "include": ["shared/**/*.ts", "server/**/*.ts", "client/**/*.tsx", "client/**/*.ts", "index.server.ts", "index.client.tsx", "test/**/*.ts"],
-  "exclude": ["node_modules", "host-patch"]
+  "exclude": ["node_modules"]
 }
