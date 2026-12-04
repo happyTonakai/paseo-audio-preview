@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Playback built on `client.playAudio`, which plays bytes to the end and cannot be cancelled. Two
- * modes follow from that:
+ * Playback built on `client.playAudio`, which plays bytes to the end and cannot be cancelled. So the
+ * panel chains clips and stops by not asking for the next one:
  *
- * - `playSpan` sends one bounded clip (the 5s/10s buttons) and lets it run out. Nothing to cancel,
- *   nothing to stop, one clean clip: this is the mode that does not fight the host.
- * - `toggle` chains clips to play the whole file. Long files are cut into clips, which bounds how
- *   long "stop" takes to be heard and lets a tap on the waveform jump somewhere else after the
- *   current clip finishes. Short files go out whole, because a stop latency nobody notices beats a
+ * - A file at or under one segment goes out whole, because a stop latency nobody notices beats a
  *   seam nobody asked for.
- *
- * In both modes the next clip's bytes are requested while the current one plays, so a seam costs a
- * decode rather than a round trip.
+ * - Longer files are cut into segments. The segment length bounds how long "stop" takes to be heard
+ *   and lets a tap on the waveform jump somewhere else after the current clip finishes.
+ * - The next clip's bytes are requested while the current one plays, so a seam costs a decode rather
+ *   than a round trip.
  *
  * The catch, and it cannot be avoided without a player in the host SDK: whatever is already playing
  * keeps playing to the end of its clip, and anything queued behind it waits. There is no pause
@@ -52,13 +49,6 @@ export interface ClipPlayback {
   seek(positionMs: number): void;
   /** Stops playback as soon as the current clip ends. */
   stop(): void;
-  /**
-   * Plays the first `lengthMs` of the file as one clip, from the start. Self-terminating, so it needs
-   * no stop: this is the cheap way to hear a file when the host player cannot be interrupted.
-   *
-   * Anything already playing finishes first — the host queue cannot be cleared.
-   */
-  playSpan(lengthMs: number): void;
 }
 
 export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
@@ -177,45 +167,6 @@ export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
     [fail, setPosition, startTicker, stopTicker],
   );
 
-  /**
-   * One bounded clip from the start. The host queue is FIFO and cannot be cleared, so anything
-   * already playing runs to its end first; `status` stays "loading" for that wait.
-   */
-  const playSpan = useCallback(
-    (lengthMs: number) => {
-      const { durationMs, requestClip, playClip } = inputRef.current;
-      // 0 means "to the end" to the daemon, which is not a preview.
-      if (durationMs <= 0) return;
-      generation.current += 1;
-      const generationAtStart = generation.current;
-      stopRequested.current = false;
-      seekRequest.current = null;
-      stopTicker();
-      setError(null);
-      setStatus("loading");
-      setPosition(0);
-      void (async () => {
-        try {
-          const clip = await requestClip(0, Math.min(lengthMs, durationMs));
-          if (generationAtStart !== generation.current) return;
-          const endMs = clip.startMs + clip.durationMs;
-          setStatus("playing");
-          startTicker(generationAtStart, clip.startMs, endMs);
-          await playClip({ base64: clip.base64, mimeType: clip.mimeType });
-          if (generationAtStart !== generation.current) return;
-          stopTicker();
-          // A tap during the clip moves the playhead; leave it where the tap put it.
-          if (seekRequest.current === null) setPosition(endMs);
-          seekRequest.current = null;
-          setStatus("idle");
-        } catch (cause) {
-          fail(generationAtStart, cause);
-        }
-      })();
-    },
-    [fail, setPosition, startTicker, stopTicker],
-  );
-
   const play = useCallback(
     (fromMs?: number) => {
       const { durationMs } = inputRef.current;
@@ -270,5 +221,5 @@ export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
     [stopTicker],
   );
 
-  return { status, error, positionMs, toggle, seek, stop, playSpan };
+  return { status, error, positionMs, toggle, seek, stop };
 }

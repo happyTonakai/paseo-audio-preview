@@ -5,13 +5,12 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { audioClip, audioInfo, audioPeaks, type AudioInfo } from "../shared/media";
 import { playClip } from "./host-audio";
+import { useSpaceToggle } from "./keyboard";
 import { useClipPlayback, type PlaybackStatus } from "./playback";
 import { Waveform } from "./waveform";
 
 /** Fixed bucket count so a resize never refetches the envelope. */
 const PEAK_BUCKETS = 600;
-/** Self-terminating previews: one clip, so they need no stop button to be quiet again. */
-const PREVIEW_SPANS = [5_000, 10_000] as const;
 
 type Theme = PluginFilePanelProps["theme"];
 type Layout = PluginFilePanelProps["layout"];
@@ -54,7 +53,6 @@ interface TransportProps {
   chunked: boolean;
   onToggle(): void;
   onSeek(positionMs: number): void;
-  onPreview(lengthMs: number): void;
 }
 
 function Transport({
@@ -68,7 +66,6 @@ function Transport({
   chunked,
   onToggle,
   onSeek,
-  onPreview,
 }: TransportProps) {
   const busy = status === "loading" || status === "stopping";
   const playing = status === "playing" || status === "stopping";
@@ -131,27 +128,6 @@ function Transport({
 
         <View style={{ flex: 1 }} />
 
-        {PREVIEW_SPANS.map((lengthMs) => (
-          <Pressable
-            key={lengthMs}
-            accessibilityRole="button"
-            accessibilityLabel={`Play the first ${lengthMs / 1000} seconds`}
-            onPress={() => onPreview(lengthMs)}
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 8,
-              backgroundColor: theme.colors.surface1,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-            }}
-          >
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-              {lengthMs / 1000}s
-            </Text>
-          </Pressable>
-        ))}
-
         <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
           {statusHint(status, chunked)}
         </Text>
@@ -213,6 +189,11 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
   const failure = infoQuery.error ?? peaksQuery.error;
   const info = infoQuery.data;
 
+  // Space is the whole keyboard story: the plugin API has no shortcut registration (see keyboard.ts).
+  useSpaceToggle(() => {
+    if (info != null) playback.toggle();
+  });
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 2 }}>
@@ -249,7 +230,6 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
           chunked={info.durationMs > info.segmentMs}
           onToggle={playback.toggle}
           onSeek={playback.seek}
-          onPreview={playback.playSpan}
         />
       )}
     </View>

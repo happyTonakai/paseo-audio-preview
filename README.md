@@ -16,8 +16,8 @@ Rendered by: one file panel and three RPCs. No host changes.
   `m4a`, because AVPlayer will not open Ogg. Files above 32 MB are always previewed, so a long
   stereo WAV does not have to cross the WebSocket whole. The extension of the preview file is chosen
   to match the codec: iOS reads the decoder from the extension, not from a MIME header.
-- **Playback** through `client.playAudio`, which the plugin SDK already exposes, in two modes: a
-  bounded preview (`5s`, `10s` buttons) and continuous play of the whole file in 5 s clips.
+- **Playback** through `client.playAudio`, which the plugin SDK already exposes: one play/stop button,
+  the whole file in 5 s clips, and space as the keyboard toggle on web and Electron.
 
 ## Playback is one clip at a time, and that is on purpose
 
@@ -25,13 +25,7 @@ Rendered by: one file panel and three RPCs. No host changes.
 playback uses, and the plugin API has no handle to stop it. So the panel plays clips and stops asking
 for more (see `client/playback.ts`).
 
-**The `5s` and `10s` buttons are the mode that does not fight this.** They ask the daemon for the
-first N seconds and hand that one clip over: the player reaches the end and resolves, so nothing ever
-needs cancelling. No stop button, no seams, no queue left behind. Use them to hear a file; use them
-to hear it again after an edit. Anything already playing finishes first, because the host queue
-cannot be cleared.
-
-Continuous play (`▶`) chains clips, and the clip length *is* the stop latency:
+Play (`▶`) chains clips, and the clip length *is* the stop latency:
 
 - A file no longer than one segment goes out whole, so short takes have no seams.
 - Longer files are cut into segments, requested from the daemon with `ffmpeg -ss`. The next clip's
@@ -39,6 +33,9 @@ Continuous play (`▶`) chains clips, and the clip length *is* the stop latency:
 - **Stop takes effect at the end of the current clip**, i.e. up to one segment.
 - A tap on the waveform jumps there once the current clip finishes.
 - There is no pause mid-clip, and no volume or speed control: the host owns none of those yet.
+- Space toggles play/stop on web and Electron. Nothing in the plugin API can register a shortcut, so
+  `client/keyboard.ts` listens on `window` directly; it ignores text fields, modifiers and repeats,
+  and on a phone there is no keyboard to bind.
 - Leaving the panel does not stop the audio; the current clip plays out.
 
 The segment length is the only lever on stop latency, and it doubles as the seam budget: every
@@ -111,6 +108,7 @@ server/settings.ts         segment length: the panel's only lever on stop latenc
 server/audio.ts            RPC handlers: info, clip, peaks; caches
 client/audio-panel.tsx     panel: queries, header, waveform, transport
 client/playback.ts         clip sequencing on top of playAudio: stop, seek, position
+client/keyboard.ts         space to play/stop, a DOM listener because there is no shortcut API
 client/host-audio.ts       module-scope binding of the context's playAudio
 client/waveform.tsx        bars + tap-to-seek
 test/smoke.ts              drives the real ffmpeg binaries end to end
