@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { CLIP_MIME_TYPE, encodeClip, readPeaks } from "./ffmpeg.js";
+import { segmentMs } from "./settings.js";
 import { planPlayback, type PlanRequest } from "./plan.js";
 
 const PEAKS_CACHE_LIMIT = 128;
@@ -8,7 +9,8 @@ const MIN_CLIP_MS = 40;
 const peaks = new Map<string, Promise<Uint8Array>>();
 
 export async function info(input: PlanRequest) {
-  return (await planPlayback(input)).info;
+  const plan = await planPlayback(input);
+  return { ...plan.info, segmentMs: await segmentMs() };
 }
 
 /**

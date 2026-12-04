@@ -1,8 +1,8 @@
 # Audio Preview for Paseo
 
-A Paseo plugin that opens audio files in a waveform panel and plays them: play, stop, tap-to-seek.
-It lives in the file explorer like any other file panel, works on iOS, Android, web and Electron, and
-keeps the audio work local to the daemon.
+A Paseo plugin that opens audio files in a waveform panel and plays them: bounded previews, one-tap
+listening, tap-to-seek, continuous play. It lives in the file explorer like any other file panel,
+works on iOS, Android, web and Electron, and keeps the audio work local to the daemon.
 
 Rendered by: one file panel and three RPCs. No host changes.
 
@@ -16,25 +16,51 @@ Rendered by: one file panel and three RPCs. No host changes.
   `m4a`, because AVPlayer will not open Ogg. Files above 32 MB are always previewed, so a long
   stereo WAV does not have to cross the WebSocket whole. The extension of the preview file is chosen
   to match the codec: iOS reads the decoder from the extension, not from a MIME header.
-- **Playback** through `client.playAudio`, which the plugin SDK already exposes.
+- **Playback** through `client.playAudio`, which the plugin SDK already exposes, in two modes: a
+  bounded preview (`5s`, `10s` buttons) and continuous play of the whole file in 5 s clips.
 
 ## Playback is one clip at a time, and that is on purpose
 
 `client.playAudio` plays its bytes to the end and cannot be cancelled: it feeds the queue that voice
 playback uses, and the plugin API has no handle to stop it. So the panel plays clips and stops asking
-for more (see `client/playback.ts`):
+for more (see `client/playback.ts`).
 
-- Files up to 60 s go out as one clip, so short TTS takes have no seams.
-- Longer files are cut into 15 s clips, requested from the daemon with `ffmpeg -ss`. The next clip's
+**The `5s` and `10s` buttons are the mode that does not fight this.** They ask the daemon for the
+first N seconds and hand that one clip over: the player reaches the end and resolves, so nothing ever
+needs cancelling. No stop button, no seams, no queue left behind. Use them to hear a file; use them
+to hear it again after an edit. Anything already playing finishes first, because the host queue
+cannot be cleared.
+
+Continuous play (`▶`) chains clips, and the clip length *is* the stop latency:
+
+- A file no longer than one segment goes out whole, so short takes have no seams.
+- Longer files are cut into segments, requested from the daemon with `ffmpeg -ss`. The next clip's
   bytes are fetched while the current one plays, so the seam costs a decode, not a round trip.
-- **Stop takes effect at the end of the current clip**, up to 15 s. There is no pause mid-clip, and
-  no volume or speed control: the host owns none of those yet.
+- **Stop takes effect at the end of the current clip**, i.e. up to one segment.
 - A tap on the waveform jumps there once the current clip finishes.
+- There is no pause mid-clip, and no volume or speed control: the host owns none of those yet.
 - Leaving the panel does not stop the audio; the current clip plays out.
 
-All of this disappears if the host ever ships a real `useAudioPlayer` hook. `host-patch/` holds the
-patch that would do it — an SDK declaration, one re-export, and `web` / `native` implementations —
-and is deliberately not applied.
+The segment length is the only lever on stop latency, and it doubles as the seam budget: every
+boundary is a fresh player, which is audible silence between two clips that are otherwise
+contiguous. 5 s is where those costs cross, decided by ear — at 1 s you hear a break at every
+boundary, at 30 s "stop" feels dead.
+
+To retune without restarting the daemon, write `$PASEO_HOME/audio-preview.json`:
+
+```json
+{ "segmentMs": 2000 }
+```
+
+Default 5000, clamped to 1000–300000, read on every `audio.info`, so the next panel open picks it up.
+`PASEO_AUDIO_SEGMENT_MS` in the daemon's environment overrides the file.
+
+All of this disappears if the host exposes cancellation, and it is closer than it looks: the app's
+audio queue already has `stop()` and `clearQueue()`, and every queued clip has its own
+`AbortController` (`packages/app/src/audio/playback.ts`). What is missing is the SDK surface —
+plugins get `Pick<AudioEngine, "play">`, so no handle and no signal reach them. See
+`host-patch/`; it is deliberately not applied, because a plugin that needs a patched host is not a
+plugin.
 
 ## Requirements
 
@@ -45,17 +71,28 @@ and is deliberately not applied.
 
 ## Install
 
-```bash
-cd /Users/hanzerui/joyspace/github/paseo    # or any Paseo checkout
-npm run cli -- plugin install /Users/hanzerui/joyspace/github/paseo-audio-preview
-```
-
-Then open an audio file from the file explorer and pick the Audio tab. After editing the plugin:
+From the local checkout, which is what you want while developing:
 
 ```bash
-npm run cli -- plugin reload audio-preview
-npm run cli -- plugin logs audio-preview
+paseo plugin install /path/to/paseo-audio-preview
+paseo plugin reload audio-preview   # after editing daemon or client code
+paseo plugin logs audio-preview
 ```
+
+From the Git repository, which is what you want on every other host:
+
+```bash
+paseo plugin install git:happyTonakai/paseo-audio-preview
+paseo plugin update audio-preview
+```
+
+`git:` installs run the manifest's `build` step (`npm ci --omit=dev`, only `zod` at runtime). They
+clone **on the daemon host** and the daemon reads runtime files from that clone, so a private
+repository needs credentials there. Directory installs are not uploaded: the daemon stats the path,
+so it must exist on the daemon host too. Add `--host <endpoint>` only when you are not already on
+that machine — `ssh://user@host?daemonPort=6767` tunnels to its daemon.
+
+Then open an audio file from the file explorer and pick the Audio tab.
 
 Directory plugins are compiled by the daemon on load; there is no build step and no bundler config.
 The client bundle may import only `react`, `react-native`, `zod`, `@tanstack/react-query` and
@@ -70,6 +107,7 @@ index.client.tsx           client half: registers the file panel, binds playAudi
 shared/media.ts            zod contracts and the extension list
 server/ffmpeg.ts           ffprobe, peak decoding, AAC/MP3 preview and clip encoding
 server/plan.ts             per-platform playback plan: pass through or transcode, cached
+server/settings.ts         segment length: the panel's only lever on stop latency
 server/audio.ts            RPC handlers: info, clip, peaks; caches
 client/audio-panel.tsx     panel: queries, header, waveform, transport
 client/playback.ts         clip sequencing on top of playAudio: stop, seek, position
@@ -89,8 +127,9 @@ npm run smoke   # generates fixtures with ffmpeg and exercises probe, peaks, pre
 `npm run smoke` needs `ffmpeg` locally. It checks a 2 s 48 kHz stereo tone for duration, sample rate
 and channels; that 600 peak buckets actually contain signal; that WAV plays directly on web and Ogg
 is transcoded to `audio/mp4` on iOS but not on Android; that a whole-file clip arrives as the
-untouched `RIFF` bytes; that a 500 ms slice comes back as `audio/mpeg`; and that a clip past the end
-of the file fails with a readable error.
+untouched `RIFF` bytes; that a 500 ms slice comes back as `audio/mpeg`; that a clip past the end of
+the file fails with a readable error; and that the segment setting reads the default, the clamp and
+both overrides. It points `PASEO_HOME` at a temp directory so it never reads your real config.
 
 ## Not doing yet
 

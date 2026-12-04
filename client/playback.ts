@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Playback built on `client.playAudio`, which plays bytes to the end and cannot be cancelled. So the
- * panel plays one clip at a time and simply stops asking for more:
+ * Playback built on `client.playAudio`, which plays bytes to the end and cannot be cancelled. Two
+ * modes follow from that:
  *
- * - Long files are cut into clips, which bounds how long "stop" takes to be heard and lets a tap on
- *   the waveform jump somewhere else after the current clip finishes.
- * - Short files go out whole, because at that length a stop latency nobody notices beats a seam
- *   nobody asked for.
- * - The next clip's bytes are requested while the current one plays, so the seam costs a decode
- *   rather than a round trip.
+ * - `playSpan` sends one bounded clip (the 5s/10s buttons) and lets it run out. Nothing to cancel,
+ *   nothing to stop, one clean clip: this is the mode that does not fight the host.
+ * - `toggle` chains clips to play the whole file. Long files are cut into clips, which bounds how
+ *   long "stop" takes to be heard and lets a tap on the waveform jump somewhere else after the
+ *   current clip finishes. Short files go out whole, because a stop latency nobody notices beats a
+ *   seam nobody asked for.
  *
- * The catch, and it cannot be avoided without a player in the host SDK: whatever is playing keeps
- * playing to the end of its clip. There is no pause mid-clip, only "stop after this clip".
+ * In both modes the next clip's bytes are requested while the current one plays, so a seam costs a
+ * decode rather than a round trip.
+ *
+ * The catch, and it cannot be avoided without a player in the host SDK: whatever is already playing
+ * keeps playing to the end of its clip, and anything queued behind it waits. There is no pause
+ * mid-clip, only "stop after this clip".
  */
 
-/** Clip length for files too long to hand over whole. */
-const SEGMENT_MS = 15_000;
-/** At or below this the file plays as a single clip. */
-const WHOLE_FILE_MS = 60_000;
+/** Only used when the daemon does not say; the real value rides on `audio.info`. */
+const FALLBACK_SEGMENT_MS = 5_000;
 /** Tail shorter than this is not worth a clip of its own. */
 const MIN_TAIL_MS = 300;
 const TICK_MS = 100;
@@ -35,6 +37,8 @@ export interface PlaybackClip {
 export interface ClipPlaybackInput {
   /** File duration from the daemon; 0 disables playback. */
   durationMs: number;
+  /** Longest single clip the daemon will hand over. A file that fits plays whole. */
+  segmentMs?: number;
   requestClip(startMs: number, lengthMs: number): Promise<PlaybackClip>;
   playClip(clip: { base64: string; mimeType: string }): Promise<void>;
 }
@@ -48,6 +52,13 @@ export interface ClipPlayback {
   seek(positionMs: number): void;
   /** Stops playback as soon as the current clip ends. */
   stop(): void;
+  /**
+   * Plays the first `lengthMs` of the file as one clip, from the start. Self-terminating, so it needs
+   * no stop: this is the cheap way to hear a file when the host player cannot be interrupted.
+   *
+   * Anything already playing finishes first — the host queue cannot be cleared.
+   */
+  playSpan(lengthMs: number): void;
 }
 
 export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
@@ -94,13 +105,29 @@ export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
     [setPosition, stopTicker],
   );
 
+  /** Shared by both modes: a stale generation never touches state. */
+  const fail = useCallback(
+    (generationAtStart: number, cause: unknown) => {
+      if (generationAtStart !== generation.current) return;
+      stopTicker();
+      stopRequested.current = false;
+      seekRequest.current = null;
+      setStatus("error");
+      setError(cause instanceof Error ? cause.message : String(cause));
+    },
+    [stopTicker],
+  );
+
   const run = useCallback(
     async (generationAtStart: number, fromMs: number) => {
       const { durationMs, requestClip, playClip } = inputRef.current;
+      const segmentMs = inputRef.current.segmentMs ?? FALLBACK_SEGMENT_MS;
+      // One rule covers both cases: never ask for more than a segment, so nothing ever plays longer
+      // than the daemon's granularity. A file shorter than a segment goes out whole.
       const clipLength = (startMs: number) =>
-        durationMs <= WHOLE_FILE_MS
+        durationMs <= segmentMs
           ? durationMs
-          : Math.min(SEGMENT_MS, Math.max(0, durationMs - startMs));
+          : Math.min(segmentMs, Math.max(0, durationMs - startMs));
 
       let next: { startMs: number; clip: Promise<PlaybackClip> } | null =
         fromMs < durationMs - MIN_TAIL_MS
@@ -144,15 +171,49 @@ export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
         stopRequested.current = false;
         setStatus("idle");
       } catch (cause) {
-        if (generationAtStart !== generation.current) return;
-        stopTicker();
-        stopRequested.current = false;
-        seekRequest.current = null;
-        setStatus("error");
-        setError(cause instanceof Error ? cause.message : String(cause));
+        fail(generationAtStart, cause);
       }
     },
-    [setPosition, startTicker, stopTicker],
+    [fail, setPosition, startTicker, stopTicker],
+  );
+
+  /**
+   * One bounded clip from the start. The host queue is FIFO and cannot be cleared, so anything
+   * already playing runs to its end first; `status` stays "loading" for that wait.
+   */
+  const playSpan = useCallback(
+    (lengthMs: number) => {
+      const { durationMs, requestClip, playClip } = inputRef.current;
+      // 0 means "to the end" to the daemon, which is not a preview.
+      if (durationMs <= 0) return;
+      generation.current += 1;
+      const generationAtStart = generation.current;
+      stopRequested.current = false;
+      seekRequest.current = null;
+      stopTicker();
+      setError(null);
+      setStatus("loading");
+      setPosition(0);
+      void (async () => {
+        try {
+          const clip = await requestClip(0, Math.min(lengthMs, durationMs));
+          if (generationAtStart !== generation.current) return;
+          const endMs = clip.startMs + clip.durationMs;
+          setStatus("playing");
+          startTicker(generationAtStart, clip.startMs, endMs);
+          await playClip({ base64: clip.base64, mimeType: clip.mimeType });
+          if (generationAtStart !== generation.current) return;
+          stopTicker();
+          // A tap during the clip moves the playhead; leave it where the tap put it.
+          if (seekRequest.current === null) setPosition(endMs);
+          seekRequest.current = null;
+          setStatus("idle");
+        } catch (cause) {
+          fail(generationAtStart, cause);
+        }
+      })();
+    },
+    [fail, setPosition, startTicker, stopTicker],
   );
 
   const play = useCallback(
@@ -209,5 +270,5 @@ export function useClipPlayback(input: ClipPlaybackInput): ClipPlayback {
     [stopTicker],
   );
 
-  return { status, error, positionMs, toggle, seek, stop };
+  return { status, error, positionMs, toggle, seek, stop, playSpan };
 }

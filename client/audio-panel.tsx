@@ -10,6 +10,8 @@ import { Waveform } from "./waveform";
 
 /** Fixed bucket count so a resize never refetches the envelope. */
 const PEAK_BUCKETS = 600;
+/** Self-terminating previews: one clip, so they need no stop button to be quiet again. */
+const PREVIEW_SPANS = [5_000, 10_000] as const;
 
 type Theme = PluginFilePanelProps["theme"];
 type Layout = PluginFilePanelProps["layout"];
@@ -52,6 +54,7 @@ interface TransportProps {
   chunked: boolean;
   onToggle(): void;
   onSeek(positionMs: number): void;
+  onPreview(lengthMs: number): void;
 }
 
 function Transport({
@@ -65,6 +68,7 @@ function Transport({
   chunked,
   onToggle,
   onSeek,
+  onPreview,
 }: TransportProps) {
   const busy = status === "loading" || status === "stopping";
   const playing = status === "playing" || status === "stopping";
@@ -127,6 +131,27 @@ function Transport({
 
         <View style={{ flex: 1 }} />
 
+        {PREVIEW_SPANS.map((lengthMs) => (
+          <Pressable
+            key={lengthMs}
+            accessibilityRole="button"
+            accessibilityLabel={`Play the first ${lengthMs / 1000} seconds`}
+            onPress={() => onPreview(lengthMs)}
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              {lengthMs / 1000}s
+            </Text>
+          </Pressable>
+        ))}
+
         <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
           {statusHint(status, chunked)}
         </Text>
@@ -180,6 +205,7 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
   );
   const playback = useClipPlayback({
     durationMs: infoQuery.data?.durationMs ?? 0,
+    segmentMs: infoQuery.data?.segmentMs,
     requestClip,
     playClip,
   });
@@ -220,9 +246,10 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
           status={playback.status}
           error={playback.error}
           positionMs={playback.positionMs}
-          chunked={info.durationMs > 60_000}
+          chunked={info.durationMs > info.segmentMs}
           onToggle={playback.toggle}
           onSeek={playback.seek}
+          onPreview={playback.playSpan}
         />
       )}
     </View>

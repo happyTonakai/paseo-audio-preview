@@ -44,6 +44,12 @@ export const AudioInfoSchema = z.object({
   transcoded: z.boolean(),
   /** Why the file was transcoded, for the panel's subtitle. */
   transcodeReason: z.enum(["unsupported", "too_large", "multi_stream"]).nullable(),
+  /**
+   * Daemon-side playback granularity. The panel never plays more than this in one clip, so it is
+   * both the longest gap between clips and the worst-case delay before "stop" is heard. Tuned with
+   * `PASEO_AUDIO_SEGMENT_MS`.
+   */
+  segmentMs: z.number().int().positive(),
 });
 
 export type AudioInfo = z.infer<typeof AudioInfoSchema>;

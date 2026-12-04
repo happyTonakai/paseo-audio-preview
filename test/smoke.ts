@@ -3,16 +3,19 @@
  * the daemon plugin runs. Run with `npm run smoke`.
  */
 import { execFile } from "node:child_process";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { probeAudio, readPeaks } from "../server/ffmpeg";
 import { planPlayback } from "../server/plan";
-import { clip } from "../server/audio";
+import { clip, info } from "../server/audio";
 
 const run = promisify(execFile);
 const root = path.join(os.tmpdir(), "paseo-audio-preview-smoke");
+// The segment config resolves under PASEO_HOME; never read the developer's real one.
+process.env.PASEO_HOME = root;
+delete process.env.PASEO_AUDIO_SEGMENT_MS;
 
 function check(label: string, condition: boolean, detail = ""): void {
   if (!condition) throw new Error(`FAIL ${label} ${detail}`);
@@ -44,6 +47,27 @@ check("peaks start audible", peaks[10] > 100, `${peaks[10]}`);
 const webWav = await planPlayback({ path: wav, modifiedAt, platform: "web" });
 check("wav plays directly on web", webWav.info.transcoded === false);
 check("wav mime", webWav.info.playbackMimeType === "audio/wav", webWav.info.playbackMimeType);
+
+// The panel's only lever on stopping: it must ride along with every plan, clamped to something sane.
+const wavInfo = await info({ path: wav, modifiedAt, platform: "web" });
+check("default segment", wavInfo.segmentMs === 5_000, String(wavInfo.segmentMs));
+// Read at RPC time, not baked into the cached plan, so one daemon can be retuned without a restart.
+process.env.PASEO_AUDIO_SEGMENT_MS = "250";
+const tiny = await info({ path: ogg, modifiedAt, platform: "ios" });
+check("segment clamped up", tiny.segmentMs === 1_000, String(tiny.segmentMs));
+process.env.PASEO_AUDIO_SEGMENT_MS = "1000";
+const second = await info({ path: ogg, modifiedAt, platform: "ios" });
+check("segment override honoured", second.segmentMs === 1_000, String(second.segmentMs));
+delete process.env.PASEO_AUDIO_SEGMENT_MS;
+// The file is the override for a daemon you do not restart; env still wins over it.
+await writeFile(path.join(root, "audio-preview.json"), '{"segmentMs": 3000}');
+const fromFile = await info({ path: ogg, modifiedAt, platform: "ios" });
+check("segment from config file", fromFile.segmentMs === 3_000, String(fromFile.segmentMs));
+process.env.PASEO_AUDIO_SEGMENT_MS = "2000";
+const envWins = await info({ path: ogg, modifiedAt, platform: "ios" });
+check("env beats config file", envWins.segmentMs === 2_000, String(envWins.segmentMs));
+delete process.env.PASEO_AUDIO_SEGMENT_MS;
+await rm(path.join(root, "audio-preview.json"), { force: true });
 
 const iosOgg = await planPlayback({ path: ogg, modifiedAt, platform: "ios" });
 check("ogg transcoded on ios", iosOgg.info.transcoded === true);

@@ -48,7 +48,8 @@ const MIME_BY_ENCODED_EXTENSION: Record<string, string> = {
 export interface PlaybackPlan {
   /** Path the daemon reads the bytes from: the file itself, or an ffmpeg preview. */
   readonly sourcePath: string;
-  readonly info: AudioInfo;
+  /** `segmentMs` is a daemon setting, not a file fact: `server/audio.ts` adds it. */
+  readonly info: Omit<AudioInfo, "segmentMs">;
 }
 
 export interface PlanRequest {
