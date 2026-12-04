@@ -35,7 +35,10 @@ Play (`▶`) chains clips, and the clip length *is* the stop latency:
 - There is no pause mid-clip, and no volume or speed control: the host owns none of those yet.
 - Space toggles play/stop on web and Electron. Nothing in the plugin API can register a shortcut, so
   `client/keyboard.ts` listens on `window` directly; it ignores text fields, modifiers and repeats,
-  and on a phone there is no keyboard to bind.
+  and on a phone there is no keyboard to bind. File tabs are *retained* — opening another file keeps
+  this panel mounted with `display: none` — so a panel only answers when its own container is still
+  displayed, which is what stops space from playing a file you closed. Two visible panels (split
+  view): the last one the pointer touched wins.
 - Leaving the panel does not stop the audio; the current clip plays out.
 
 The segment length is the only lever on stop latency, and it doubles as the seam budget: every
@@ -84,9 +87,9 @@ paseo plugin update audio-preview
 ```
 
 `git:` installs run the manifest's `build` step (`npm ci --omit=dev`, only `zod` at runtime). They
-clone **on the daemon host** and the daemon reads runtime files from that clone, so a private
-repository needs credentials there. Directory installs are not uploaded: the daemon stats the path,
-so it must exist on the daemon host too. Add `--host <endpoint>` only when you are not already on
+clone **on the daemon host** and the daemon reads runtime files from that clone, so the host needs
+`git`, `node` and network access; a private fork would also need credentials there. Directory
+installs are not uploaded: the daemon stats the path, so it must exist on the daemon host too. Add `--host <endpoint>` only when you are not already on
 that machine — `ssh://user@host?daemonPort=6767` tunnels to its daemon.
 
 Then open an audio file from the file explorer and pick the Audio tab.

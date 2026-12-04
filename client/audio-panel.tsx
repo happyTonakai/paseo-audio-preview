@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, type View as ViewInstance } from "react-native";
 import { audioClip, audioInfo, audioPeaks, type AudioInfo } from "../shared/media";
 import { playClip } from "./host-audio";
 import { useSpaceToggle } from "./keyboard";
@@ -190,12 +190,14 @@ export function AudioPanel({ file, theme, layout }: PluginFilePanelProps) {
   const info = infoQuery.data;
 
   // Space is the whole keyboard story: the plugin API has no shortcut registration (see keyboard.ts).
-  useSpaceToggle(() => {
+  // The ref is what tells a retained, hidden tab apart from the panel on screen.
+  const rootRef = useRef<ViewInstance | null>(null);
+  useSpaceToggle(rootRef, () => {
     if (info != null) playback.toggle();
   });
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+    <View ref={rootRef} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
       <View style={{ paddingHorizontal: 16, paddingTop: 16, gap: 2 }}>
         <Text
           numberOfLines={1}
