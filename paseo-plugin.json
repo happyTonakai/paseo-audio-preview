@@ -1,0 +1,15 @@
+{
+  "id": "audio-preview",
+  "name": "Audio Preview",
+  "description": "Waveform preview and playback for audio files in the file explorer. Uses the host's ffmpeg.",
+  "requirements": {
+    "paseo": ">=0.18.2"
+  },
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--omit=dev"
+    ]
+  ]
+}
